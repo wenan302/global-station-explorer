@@ -311,7 +311,7 @@ h1{ font-size: 17px; line-height: 1.32; margin: 0 0 4px; font-weight: 800; lette
 #credit{
   position: absolute; bottom: 8px; left: 16px;
   z-index: 9; font-size: 9.5px; color: rgba(148,167,187,.45); pointer-events: none;
-  white-space: nowrap;
+  max-width: calc(100vw - 32px); line-height: 1.5;
 }
 
 /* ==================================================================================
@@ -598,8 +598,10 @@ h1{ font-size: 17px; line-height: 1.32; margin: 0 0 4px; font-weight: 800; lette
     <div class="method-sec">
       <b>数据来源</b>
       全球地面观测站逐年积雪深度（1929–2024，7,038 站）与逐年降水量（1929–2025，20,581 站），
-      原始为 Shapefile，经 <code>process_data.py</code> 清洗为 GeoJSON。
+      原始来源为美国 NOAA 国家环境信息中心（NCEI）Global Summary of the Day 逐日观测归档，
+      经 Shapefile 整理后由 <code>process_data.py</code> 清洗为 GeoJSON。
       单位：积雪深度 mm（年均）、降水量 mm/d（日均强度）。
+      完整溯源链与字段契约见仓库 <code>docs/数据说明.md</code>。
     </div>
     <div class="method-sec">
       <b>分级</b>
@@ -623,7 +625,7 @@ h1{ font-size: 17px; line-height: 1.32; margin: 0 0 4px; font-weight: 800; lette
   </div>
 </div>
 
-<div id="credit">底图 © MapLibre Demo Tiles（仅供地理参照，不作国界表达）· 数据：全球站点逐年积雪深度 / 降水量观测 · 作者：张天润（202628012010011）· 中国科学院大学《现代地图学 · 互联网地图学》2026</div>
+<div id="credit">底图 © MapLibre Demo Tiles（仅供地理参照，不作国界表达）· 数据：全球站点逐年积雪深度 / 降水量观测（原始来源 NOAA NCEI Global Summary of the Day）· 作者：张天润（202628012010011）· 中国科学院大学《现代地图学 · 互联网地图学》2026</div>
 
 <!-- ============================ 使用提示 ============================ -->
 <div id="hintModal">

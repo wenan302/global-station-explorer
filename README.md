@@ -77,6 +77,29 @@
 > 取得原始数据后运行脚本即可完整复现。字段定义、单位判定依据、清洗规则详见
 > **[docs/数据说明.md](docs/数据说明.md)**。
 
+### 溯源链
+
+```
+NOAA NCEI Global Summary of the Day (1929–2025, 逐日 CSV, 英寸)
+        │  数据方处理：按年合并 → 全年逐日取平均 → 单位换算成 mm → 缺测保留 999.9 / 99.99
+        ▼
+立方数据学社整理的逐年 Shp（数据序号 568 / 934）
+        │  本项目 process_data.py 清洗：哨兵转 null、站号归一、同号合并、按有效年数过滤
+        ▼
+data/snow_data.geojson · data/precip_data.geojson · data/data_meta.json
+```
+
+**最上游官方来源**：美国国家海洋和大气管理局（NOAA）国家环境信息中心（NCEI）
+Global Summary of the Day 归档数据集 —— <https://www.ncei.noaa.gov/data/global-summary-of-the-day/archive/>
+（原始逐日 CSV 可自行下载核验）
+
+**本项目使用的 Shapefile 获取方式**：
+
+| 数据 | 年份 | 网盘链接 | 提取码 | 介绍文章 |
+|---|---|---|---|---|
+| 全球站点逐年降雪深度 | 1929–2024 | <https://pan.baidu.com/s/1ptGZcJn-4kg2f8Cj2Tr_rQ> | `9j4d` | [点击查看](https://mp.weixin.qq.com/s/Y4EAFXLWCmQubRkqZki_JQ) |
+| 全球站点逐年平均降水量 | 1929–2025 | <https://pan.baidu.com/s/1SViaSpjz8zVPS3flvzt2Gw> | `vaa3` | [点击查看](https://mp.weixin.qq.com/s/BC8VcpK8afVc6UTPTNCH3Q) |
+
 ### 单位是怎么定的（原始数据无单位说明）
 
 单位是**反推**出来的，不是猜的：
