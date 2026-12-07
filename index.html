@@ -1,0 +1,1953 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>全球百年气象站点时空演变 · Global Station Explorer</title>
+
+<!-- 内联图标：避免 /favicon.ico 404（作业自查要求 Console 零红字） -->
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23070a0e'/><circle cx='16' cy='16' r='7.5' fill='%2341b6c4'/><circle cx='16' cy='16' r='3' fill='%23d9f4ff'/></svg>">
+
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css">
+
+<style>
+/* ==================================================================================
+   1. 设计变量
+   ================================================================================== */
+:root{
+  --bg:            #06090d;
+  --panel:         rgba(13, 18, 25, 0.9);
+  --border:        rgba(120, 150, 180, 0.18);
+  --border-strong: rgba(120, 150, 180, 0.34);
+  --ink:           #e8eef5;
+  --ink-dim:       #94a7bb;
+  --ink-faint:     #5f7183;
+  --accent:        #41b6c4;
+  --radius:        10px;
+  --shadow:        0 8px 28px rgba(0,0,0,0.55);
+}
+
+*{ box-sizing: border-box; }
+
+html, body{
+  margin: 0; padding: 0; height: 100%; width: 100%;
+  background: var(--bg); color: var(--ink); overflow: hidden;
+  font-family: 'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 地图铺满；touch-action 由 MapLibre 自己接管，保证双指缩放/拖拽可用 */
+#map{
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  background: var(--bg);
+  touch-action: none;
+  -webkit-user-select: none; user-select: none;
+}
+
+/* ==================================================================================
+   2. 面板
+   ================================================================================== */
+.panel{
+  position: absolute; z-index: 10;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(12px) saturate(1.2);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+}
+
+.kicker{ font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase;
+  color: var(--accent); font-weight: 700; margin-bottom: 6px; }
+h1{ font-size: 17px; line-height: 1.32; margin: 0 0 4px; font-weight: 800; letter-spacing: -.01em; }
+.sub{ font-size: 11.5px; line-height: 1.5; color: var(--ink-dim); margin: 0; }
+.tiny{ font-size: 10.5px; color: var(--ink-faint); line-height: 1.55; }
+
+/* ==================================================================================
+   3. 定位
+   ================================================================================== */
+#hud-title{ top: 16px; left: 16px; padding: 14px 16px; max-width: 380px; }
+
+/* 作者署名（辅助要素之一：主题 + 区域 + 年份 + 署名） */
+.byline{
+  margin: 7px 0 0; padding-top: 7px; font-size: 10px; color: var(--ink-faint);
+  border-top: 1px solid var(--border); letter-spacing: .04em;
+}
+
+#rightColumn{
+  position: absolute; top: 16px; right: 16px; z-index: 10;
+  width: 216px; display: flex; flex-direction: column; gap: 10px;
+}
+#rightColumn .panel{ position: static; width: 100%; }
+
+#hud-controls{ padding: 12px; }
+/* 窄屏框选时显示的竖排提示（宽屏不需要，直接隐藏） */
+.hud-controls .mini-title{ display: none; }
+
+#hud-legend{ top: 148px; left: 16px; width: 228px; padding: 11px 12px; }
+
+#hud-time{
+  bottom: 16px; left: 50%; transform: translateX(-50%);
+  padding: 10px 16px 12px; width: min(700px, calc(100vw - 640px));
+  min-width: 320px;
+}
+
+/* 站点 / 区域剖析面板：右下 */
+#hud-chart{
+  right: 16px; bottom: 112px; width: 424px;
+  height: min(356px, calc(100vh - 320px));
+  padding: 10px 12px 8px; display: none; flex-direction: column;
+}
+#hud-chart.visible{ display: flex; }
+/* 框选模式：面板加宽，左侧多出站点切换栏。
+   高度上限由 JS 按右上角控件列的实际底边动态设置（见 fitChartPanel()），
+   保证面板顶边始终低于控件列，永不遮挡「变量 / 视图 / 投影 / 底图」控件。 */
+#hud-chart.wide{ width: 608px; height: 460px; }
+
+#hud-chart .chart-head,
+#hud-chart .chart-stats,
+#hud-chart .coverage-wrap{ flex: 0 0 auto; }
+
+.chart-body{ flex: 1; min-height: 0; display: flex; gap: 10px; margin-top: 6px; }
+.chart-main{ flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.chart-main #plot{ flex: 1; min-height: 0; }
+
+/* 左侧站点切换栏：仅在框选模式下出现 */
+.station-list{ display: none; flex: 0 0 166px; width: 166px; min-width: 0;
+  flex-direction: column; gap: 2px;
+  overflow-y: auto; overflow-x: hidden; padding-right: 8px; border-right: 1px solid var(--border); }
+#hud-chart.wide .station-list{ display: flex; }
+.station-list .item{
+  flex: 0 0 auto;                 /* 关键：不要被 flex 压缩，否则文字会挤成竖条 */
+  font-size: 10.5px; padding: 5px 7px; border-radius: 5px; cursor: pointer;
+  color: var(--ink-dim); border: 1px solid transparent; line-height: 1.35;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.station-list .item:hover{ background: rgba(255,255,255,.06); color: var(--ink); }
+.station-list .item.active{ background: rgba(65,182,196,.18); border-color: rgba(65,182,196,.45); color: #cfeeff; }
+.station-list .item.agg{ font-weight: 700; }
+.station-list .hdr{ font-size: 9px; color: var(--ink-faint); padding: 2px 7px 4px; letter-spacing: .08em; }
+
+/* 框选面板内的变量切换条 */
+.list-var{
+  display: flex; gap: 3px; padding: 4px; margin-bottom: 6px;
+  background: rgba(255,255,255,.04); border-radius: 6px; flex: 0 0 auto;
+}
+.list-var button{
+  flex: 1; border: 0; cursor: pointer; font-family: inherit;
+  font-size: 10px; font-weight: 700; padding: 4px 2px; border-radius: 4px;
+  background: transparent; color: var(--ink-faint); transition: all .16s ease;
+}
+.list-var button:hover{ color: var(--ink-dim); }
+.list-var button.active{ background: rgba(65,182,196,.22); color: #cfeeff; box-shadow: inset 0 0 0 1px rgba(65,182,196,.45); }
+
+/* ==================================================================================
+   4. 控件
+   ================================================================================== */
+.seg{ display: flex; gap: 4px; background: rgba(255,255,255,.04); padding: 3px; border-radius: 7px; }
+.seg button{
+  flex: 1; border: 0; cursor: pointer; padding: 7px 3px;
+  font-size: 11px; font-weight: 700; border-radius: 5px;
+  background: transparent; color: var(--ink-dim);
+  font-family: inherit; transition: all .16s ease; white-space: nowrap;
+}
+.seg button:hover{ color: var(--ink); }
+.seg button.active{ background: rgba(65,182,196,.2); color: #cfeeff; box-shadow: inset 0 0 0 1px rgba(65,182,196,.45); }
+
+.label{ font-size: 10.5px; color: var(--ink-faint); margin: 12px 0 5px; letter-spacing: .06em; }
+
+/* 控制面板底部：框选 + 帮助 */
+.ctrl-foot{ display: flex; gap: 6px; margin-top: 9px; }
+.ctrl-foot button{
+  flex: 1; cursor: pointer; font-family: inherit; font-size: 10.5px; font-weight: 700;
+  padding: 5px 4px; border-radius: 6px; color: var(--ink-dim);
+  background: rgba(255,255,255,.04); border: 1px solid var(--border);
+  transition: all .16s ease;
+}
+.ctrl-foot button:hover{ color: var(--ink); border-color: var(--border-strong); }
+.ctrl-foot button.active{ background: rgba(65,182,196,.22); color: #cfeeff; border-color: rgba(65,182,196,.5); }
+.ctrl-foot #helpBtn{ flex: 0 0 34px; }
+
+#yearSlider{
+  -webkit-appearance: none; appearance: none;
+  width: 100%; height: 4px; border-radius: 2px; outline: none; margin: 9px 0 4px;
+  background: linear-gradient(90deg, rgba(65,182,196,.15), var(--accent));
+  cursor: pointer;
+}
+#yearSlider::-webkit-slider-thumb{
+  -webkit-appearance: none; appearance: none;
+  width: 15px; height: 15px; border-radius: 50%;
+  background: #d9f4ff; border: 2px solid var(--accent);
+  box-shadow: 0 0 12px rgba(65,182,196,.9); cursor: pointer;
+}
+#yearSlider::-moz-range-thumb{
+  width: 13px; height: 13px; border-radius: 50%;
+  background: #d9f4ff; border: 2px solid var(--accent); cursor: pointer;
+}
+
+.time-row{ display: flex; align-items: center; gap: 12px; }
+#yearLabel{ font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -.02em; min-width: 82px; }
+#yearCount{ font-size: 11px; color: var(--ink-dim); line-height: 1.45; }
+#yearCount b{ color: var(--ink); font-variant-numeric: tabular-nums; }
+
+.play-btn{
+  border: 1px solid var(--border-strong); background: rgba(255,255,255,.05);
+  color: var(--ink); width: 34px; height: 34px; border-radius: 50%;
+  cursor: pointer; font-size: 12px; display: grid; place-items: center;
+  transition: all .16s ease; flex-shrink: 0;
+}
+.play-btn:hover{ background: rgba(65,182,196,.22); border-color: var(--accent); }
+.play-btn.playing{ background: rgba(65,182,196,.3); border-color: var(--accent); }
+
+/* ==================================================================================
+   5. 图例
+   ================================================================================== */
+.legend-title{ font-size: 11px; font-weight: 700; margin-bottom: 8px; color: var(--ink); }
+.legend-item{ display: flex; align-items: center; gap: 7px; margin: 3.5px 0; font-size: 10.5px; color: var(--ink-dim); }
+.swatch{ width: 18px; height: 10px; border-radius: 2.5px; flex-shrink: 0; border: 1px solid rgba(255,255,255,.14); }
+.legend-item b{ color: var(--ink); font-variant-numeric: tabular-nums; font-weight: 600; }
+.legend-note{ font-size: 9.5px; color: var(--ink-faint); line-height: 1.5; margin-top: 7px;
+  border-top: 1px solid var(--border); padding-top: 6px; }
+
+/* ==================================================================================
+   6. 剖析面板
+   ================================================================================== */
+.chart-head{ display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.chart-title{ font-size: 13px; font-weight: 800; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; max-width: 340px; }
+#hud-chart.wide .chart-title{ max-width: 520px; }
+.chart-meta{ font-size: 10px; color: var(--ink-faint); margin-top: 2px; }
+#chartClose{ border: 0; background: transparent; color: var(--ink-faint);
+  cursor: pointer; font-size: 15px; line-height: 1; padding: 0 2px; }
+#chartClose:hover{ color: var(--ink); }
+#chartCollapse{ border: 0; background: transparent; color: var(--ink-faint);
+  cursor: pointer; font-size: 15px; line-height: 1; padding: 0 2px;
+  transition: transform .22s ease; }
+#chartCollapse:hover{ color: var(--ink); }
+#hud-chart.collapsed #chartCollapse{ transform: rotate(180deg); }
+
+.chart-stats{ display: flex; gap: 6px; margin: 7px 0 2px; flex-wrap: wrap; }
+.stat{ font-size: 9.5px; padding: 3px 7px; border-radius: 5px;
+  background: rgba(255,255,255,.05); border: 1px solid var(--border);
+  color: var(--ink-dim); white-space: nowrap; }
+.stat b{ color: var(--ink); font-variant-numeric: tabular-nums; }
+.stat.sig{ border-color: rgba(65,182,196,.45); }
+.stat.snow b{ color: #7ad151; }
+.stat.prcp b{ color: #41b6c4; }
+
+.coverage-wrap{ margin-top: 4px; }
+.coverage-label{ font-size: 9px; color: var(--ink-faint); margin-bottom: 3px; display: flex; justify-content: space-between; }
+.coverage{ display: flex; gap: 1px; height: 7px; align-items: flex-end; }
+.coverage i{ flex: 1; background: rgba(120,150,180,.12); border-radius: 1px; height: 100%; }
+.coverage i.has{ background: rgba(65,182,196,.75); }
+.coverage i.has-snow{ background: rgba(122,209,81,.8); }
+
+/* ==================================================================================
+   7. 框选橡皮筋
+   ================================================================================== */
+#selBox{
+  position: absolute; z-index: 40; display: none; pointer-events: none;
+  border: 1px dashed rgba(65,182,196,.95);
+  background: rgba(65,182,196,.12);
+  box-shadow: 0 0 0 1px rgba(0,0,0,.35) inset;
+}
+#map.selecting{ cursor: crosshair; }
+
+/* ==================================================================================
+   8. 使用提示
+   ================================================================================== */
+#hintModal{
+  position: absolute; inset: 0; z-index: 150; display: none;
+  place-items: center; background: rgba(3,6,9,.72);
+  backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+}
+#hintModal.show{ display: grid; }
+.hint-card{
+  width: min(560px, calc(100vw - 40px));
+  background: var(--panel); border: 1px solid var(--border-strong);
+  border-radius: 14px; padding: 22px 24px; box-shadow: var(--shadow);
+}
+.hint-card h2{ margin: 0 0 4px; font-size: 17px; }
+.hint-card .lead{ margin: 0 0 16px; font-size: 11.5px; color: var(--ink-dim); }
+.hint-row{ display: flex; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); }
+.hint-row .ic{ flex: 0 0 22px; font-size: 14px; line-height: 1.4; text-align: center; }
+.hint-row .tx{ font-size: 11.5px; line-height: 1.6; color: var(--ink-dim); }
+.hint-row .tx b{ color: var(--ink); }
+.hint-card .go{
+  margin-top: 16px; width: 100%; cursor: pointer; font-family: inherit;
+  padding: 10px; border-radius: 8px; font-size: 12.5px; font-weight: 800;
+  background: rgba(65,182,196,.2); color: #cfeeff;
+  border: 1px solid rgba(65,182,196,.5);
+}
+.hint-card .go:hover{ background: rgba(65,182,196,.3); }
+
+/* ==================================================================================
+   9. 加载 / 错误 / 提示
+   ================================================================================== */
+#loading{
+  position: absolute; inset: 0; z-index: 100; display: grid; place-items: center;
+  background: radial-gradient(circle at 50% 45%, #101822 0%, #05080b 70%);
+  transition: opacity .5s ease;
+}
+#loading.done{ opacity: 0; pointer-events: none; }
+.spinner{
+  width: 34px; height: 34px; border-radius: 50%;
+  border: 2px solid rgba(65,182,196,.18); border-top-color: var(--accent);
+  animation: spin 1s linear infinite; margin: 0 auto 14px;
+}
+@keyframes spin{ to{ transform: rotate(360deg); } }
+.loading-text{ text-align: center; font-size: 12.5px; color: var(--ink-dim); line-height: 1.8; }
+
+#fatal{ position: absolute; inset: 0; z-index: 200; display: none; place-items: center;
+  background: #05080b; padding: 24px; }
+#fatal.show{ display: grid; }
+.fatal-box{ max-width: 560px; border: 1px solid #7f1d1d; background: rgba(40,10,10,.6);
+  border-radius: 12px; padding: 22px 24px; }
+.fatal-box h2{ margin: 0 0 10px; font-size: 15px; color: #fca5a5; }
+.fatal-box p{ margin: 0 0 10px; font-size: 12.5px; line-height: 1.75; color: #d7c9c9; }
+.fatal-box code{ background: rgba(255,255,255,.08); padding: 2px 6px; border-radius: 4px;
+  font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: #fde68a; }
+
+#credit{
+  position: absolute; bottom: 8px; left: 16px;
+  z-index: 9; font-size: 9.5px; color: rgba(148,167,187,.45); pointer-events: none;
+  white-space: nowrap;
+}
+
+/* ==================================================================================
+   9b. 左下角辅助要素（比例尺 / 复位 / 方法说明）
+   ================================================================================== */
+#auxPanel{
+  position: absolute; left: 16px; bottom: 26px; z-index: 11;
+  display: flex; flex-direction: column; gap: 6px; align-items: flex-start;
+  max-width: 300px;
+}
+.aux-row{ display: flex; align-items: center; gap: 8px; }
+
+/* 比例尺：MapLibre 自带控件，深色底需要反色 */
+#auxPanel .maplibregl-ctrl-scale{
+  background: rgba(13,18,25,.78); border: 1px solid var(--border);
+  border-radius: 6px; color: var(--ink-dim); font-size: 9.5px;
+  font-family: inherit; line-height: 1; padding: 3px 6px;
+}
+#auxPanel .maplibregl-ctrl-scale .maplibregl-ctrl-line{ border-color: var(--ink-dim); border-top-width: 2px; border-bottom-width: 2px; }
+
+#resetBtn{
+  cursor: pointer; font-family: inherit; font-size: 10.5px; font-weight: 700;
+  padding: 5px 9px; border-radius: 6px; color: var(--ink-dim);
+  background: rgba(13,18,25,.85); border: 1px solid var(--border);
+  transition: all .16s ease; white-space: nowrap;
+}
+#resetBtn:hover{ color: var(--ink); border-color: var(--border-strong); background: rgba(65,182,196,.18); }
+
+.method-toggle{
+  cursor: pointer; font-family: inherit; font-size: 10px; font-weight: 700;
+  padding: 5px 9px; border-radius: 6px; color: var(--ink-faint);
+  background: rgba(13,18,25,.85); border: 1px solid var(--border);
+  transition: all .16s ease; white-space: nowrap;
+}
+.method-toggle:hover{ color: var(--ink-dim); border-color: var(--border-strong); }
+
+.method-body{
+  display: none; width: 288px; max-height: 46vh; overflow-y: auto;
+  background: rgba(13,18,25,.94); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 11px 12px; box-shadow: var(--shadow);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+}
+.method-body.open{ display: block; }
+.method-sec{ font-size: 10px; line-height: 1.6; color: var(--ink-dim); margin-bottom: 8px; }
+.method-sec:last-child{ margin-bottom: 0; }
+.method-sec b{ color: var(--ink); font-weight: 700; display: block; margin-bottom: 2px; font-size: 10.5px; }
+.method-sec code{ background: rgba(255,255,255,.07); padding: 1px 4px; border-radius: 3px;
+  font-family: ui-monospace, Consolas, monospace; font-size: 9.5px; color: #d9f4ff; }
+
+#toast{
+  position: absolute; left: 50%; top: 86px; transform: translateX(-50%) translateY(-8px);
+  z-index: 120; background: rgba(13,18,25,.95); border: 1px solid var(--border-strong);
+  border-radius: 8px; padding: 8px 14px; font-size: 11.5px; color: var(--ink-dim);
+  opacity: 0; pointer-events: none; transition: all .25s ease; white-space: nowrap;
+}
+#toast.show{ opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* ==================================================================================
+   10. 窄屏
+   ================================================================================== */
+@media (max-width: 768px){
+  #hud-title{ top: 10px; left: 12px; max-width: calc(100vw - 24px); padding: 10px 12px; }
+  h1{ font-size: 14px; }
+  .sub{ font-size: 10.5px; }
+
+  #rightColumn{ top: 100px; right: 12px; left: auto; width: 152px; gap: 8px; }
+  #hud-controls{ padding: 8px; }
+  #hud-controls .label{ font-size: 9.5px; margin: 8px 0 4px; }
+  #hud-controls .seg button{ padding: 5px 1px; font-size: 9.5px; }
+  #projectionNote{ display: none; }
+  .ctrl-foot{ margin-top: 8px; }
+  .ctrl-foot button{ font-size: 9.5px; padding: 5px 2px; }
+
+  /* 窄屏 + 框选面板打开时：右上控件列收成一条窄边，
+     把纵向空间让给底部的剖析抽屉，两者不再抢位置。
+     窄边本身可点，点了就把控件展开回来（覆盖在抽屉之上）。 */
+  body.region-open #rightColumn{
+    width: 54px;
+    max-height: calc(100vh - 190px);
+    overflow: hidden;
+  }
+  body.region-open #hud-controls .label,
+  body.region-open #hud-controls .seg,
+  body.region-open #ctrl-foot{ display: none; }
+  body.region-open #hud-controls{
+    padding: 6px 4px; text-align: center; cursor: pointer;
+  }
+  body.region-open #hud-controls .mini-title{
+    display: block; font-size: 9.5px; line-height: 1.3; color: var(--ink-dim);
+    writing-mode: vertical-rl; letter-spacing: .14em;
+  }
+  body.region-open #hud-controls .mini-title::after{
+    content: ' ‹'; color: var(--ink-faint);
+  }
+  body.region-open #hud-controls:hover .mini-title{ color: var(--ink); }
+
+  /* 点击窄边 → 控件以浮层形式展开在抽屉上方，不占布局空间 */
+  body.region-open #rightColumn.expanded{
+    width: 152px; max-height: none; overflow: visible; z-index: 30;
+  }
+  body.region-open #rightColumn.expanded #hud-controls{
+    padding: 8px; text-align: left; cursor: default;
+    box-shadow: 0 10px 30px rgba(0,0,0,.55);
+  }
+  body.region-open #rightColumn.expanded #hud-controls .label,
+  body.region-open #rightColumn.expanded #hud-controls .seg,
+  body.region-open #rightColumn.expanded #ctrl-foot{ display: block; }
+  body.region-open #rightColumn.expanded #hud-controls .seg{ display: flex; }
+  body.region-open #rightColumn.expanded #ctrl-foot{ display: flex; }
+  body.region-open #rightColumn.expanded #hud-controls .mini-title::after{ content: ''; }
+
+  /* 图例：不再是直接隐藏，而是收成左下角一个可展开的胶囊按钮 */
+  #hud-legend{
+    display: block; top: auto; bottom: 96px; left: 12px; width: auto;
+    padding: 0; border-radius: 16px; overflow: hidden;
+  }
+  #hud-legend .legend-title{
+    display: inline-block; margin: 0; padding: 7px 12px;
+    font-size: 10.5px; border-radius: 16px; cursor: pointer;
+  }
+  #hud-legend #legendItems,
+  #hud-legend .legend-note{ display: none; }
+  #hud-legend.open{ width: 210px; padding: 9px 11px; border-radius: 10px; }
+  #hud-legend.open .legend-title{
+    display: block; margin-bottom: 7px; padding: 0; cursor: default;
+    border-radius: 0; font-size: 11px;
+  }
+  #hud-legend.open #legendItems,
+  #hud-legend.open .legend-note{ display: block; }
+  #hud-legend.open .legend-note{ display: block; }
+
+  #hud-time{ bottom: 10px; width: calc(100vw - 24px); min-width: 0; padding: 8px 12px 10px; }
+  #yearLabel{ font-size: 20px; min-width: 62px; }
+
+  /* 剖析面板：底部抽屉，从下往上长 —— 避开右上角的控件列
+     （max-height 由 JS 按控件列实际底边动态设置） */
+  #hud-chart{
+    left: 12px; right: 12px; width: auto;
+    bottom: 78px;                       /* 贴在时间轴上方 */
+    height: auto; max-height: 42vh; overflow-y: auto;
+    transition: max-height .28s ease;
+  }
+  #hud-chart:not(.visible){ display: none; }
+  #hud-chart.collapsed{ max-height: 46px; overflow: hidden; }
+  /* 框选模式：站点列表在抽屉内部横向排布，抽屉本身不用更高 */
+  #hud-chart.wide{ width: auto; max-height: 42vh; }
+  .chart-body{ flex-direction: column; }
+
+  /* 窄屏下站点列表：横向滚动条，但要留够高度能看到多行；
+     变量切换条固定在左上，不随列表滚动 */
+  .station-list{
+    width: 100%; flex: 0 0 auto; max-height: 96px; min-height: 64px;
+    flex-direction: row; flex-wrap: wrap; align-content: flex-start;
+    overflow-y: auto; overflow-x: hidden;
+    border-right: 0; border-bottom: 1px solid var(--border); padding: 0 0 6px;
+  }
+  .station-list .hdr{ display: none; }          /* 手机上隐藏分组标题，节约高度 */
+  .station-list .item{ flex: 0 0 auto; max-width: 46%; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; }
+  .list-var{ width: 100%; flex: 0 0 auto; margin-bottom: 6px; }
+  .list-var button{ padding: 6px 2px; font-size: 11px; }
+  .chart-title{ max-width: 240px; font-size: 12px; }
+
+  /* 左下角辅助要素：手机上收成一行小按钮，避免压住地图 */
+  #auxPanel{ left: 12px; bottom: 96px; max-width: calc(100vw - 24px); }
+  .method-body{ width: min(288px, calc(100vw - 24px)); max-height: 40vh; }
+
+  #credit{ display: none; }
+}
+</style>
+</head>
+
+<body>
+
+<div id="map"></div>
+<div id="selBox"></div>
+
+<!-- ============================ 标题 ============================ -->
+<div class="panel" id="hud-title">
+  <div class="kicker">Global Station Explorer · 1929–2025</div>
+  <h1>全球百年气象站点时空演变</h1>
+  <p class="sub">逐年积雪深度与降水量的站点观测 · <span id="subCounts">加载中…</span></p>
+  <p class="byline">张天润 · 202628012010011</p>
+</div>
+
+<!-- ============================ 右侧控制 ============================ -->
+<div id="rightColumn">
+  <div class="panel" id="hud-controls">
+    <!-- 窄屏且框选面板打开时显示的竖排提示（宽屏隐藏） -->
+    <div class="mini-title">控件</div>
+    <div class="label" style="margin-top:0">观测变量</div>
+    <div class="seg" id="segVariable">
+      <button data-variable="snow" class="active">积雪深度</button>
+      <button data-variable="prcp">降水量</button>
+    </div>
+
+    <div class="label">可视化方式</div>
+    <div class="seg" id="segView">
+      <button data-view="scatter" class="active">散点</button>
+      <button data-view="heat">热力</button>
+      <button data-view="bar3d">3D 柱</button>
+    </div>
+
+    <div class="label">投影</div>
+    <div class="seg" id="segProjection">
+      <button data-projection="mercator" class="active">平面</button>
+      <button data-projection="globe">球面</button>
+    </div>
+    <div class="tiny" id="projectionNote" style="margin-top:5px"></div>
+
+    <div class="label">底图</div>
+    <div class="seg" id="segBasemap">
+      <button data-basemap="noborder" class="active">极简</button>
+      <button data-basemap="border" title="该底图仅用于地理参照，正式提交请换用天地图/自然资源部标准底图并标注审图号">国界线</button>
+    </div>
+
+    <div class="ctrl-foot">
+      <button id="selectBtn" title="框选区域（Shift + 拖拽）">框选站点</button>
+      <button id="helpBtn" title="使用说明">?</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============================ 图例 ============================ -->
+<div class="panel" id="hud-legend">
+  <div class="legend-title" id="legendTitle">积雪深度</div>
+  <div id="legendItems"></div>
+  <div class="legend-note" id="legendNote"></div>
+</div>
+
+<!-- ============================ 剖析面板 ============================ -->
+<div class="panel" id="hud-chart">
+  <div class="chart-head">
+    <div>
+      <div class="chart-title" id="chartTitle">点击地图上的站点</div>
+      <div class="chart-meta" id="chartMeta">查看该站近百年的雪深 / 降水序列</div>
+    </div>
+      <button id="chartCollapse" title="收起 / 展开面板" aria-label="收起或展开面板">▾</button>
+      <button id="chartClose" title="关闭">✕</button>
+  </div>
+
+  <div class="chart-body">
+    <!-- 左侧切换栏：框选后出现，用于在“区域汇总”与各个站点之间切换 -->
+    <!-- 内容由 renderRegionPanel() 动态生成（含雪深/降水切换条） -->
+    <div class="station-list" id="stationList"></div>
+
+    <div class="chart-main">
+      <div class="chart-stats" id="chartStats"></div>
+      <div id="plot"></div>
+      <div class="coverage-wrap">
+        <div class="coverage-label">
+          <span id="covLeft">1929</span>
+          <span id="covMid">观测覆盖年</span>
+          <span id="covRight">2025</span>
+        </div>
+        <div class="coverage" id="coverage"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================ 时间轴 ============================ -->
+<div class="panel" id="hud-time">
+  <div class="time-row">
+    <div id="yearLabel">2024</div>
+    <button class="play-btn" id="playBtn" title="播放 / 暂停">▶</button>
+    <div style="flex:1">
+      <input type="range" id="yearSlider" min="0" max="96" step="1" value="95">
+      <div id="yearCount">该年有效站点 <b>—</b></div>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<!-- 左下角：地图辅助要素（比例尺 / 复位 / 方法说明，可折叠） -->
+<div id="auxPanel">
+  <div class="aux-row">
+    <div class="maplibregl-ctrl maplibregl-ctrl-scale" id="scaleCtrl"></div>
+    <button id="resetBtn" title="回到默认视角（中心 [20,22] / zoom 1.25 / pitch 0）">复位视图</button>
+  </div>
+  <button id="methodBtn" class="method-toggle" aria-expanded="false">方法说明与数据来源 ▾</button>
+  <div id="methodBody" class="method-body">
+    <div class="method-sec">
+      <b>数据来源</b>
+      全球地面观测站逐年积雪深度（1929–2024，7,038 站）与逐年降水量（1929–2025，20,581 站），
+      原始为 Shapefile，经 <code>process_data.py</code> 清洗为 GeoJSON。
+      单位：积雪深度 mm（年均）、降水量 mm/d（日均强度）。
+    </div>
+    <div class="method-sec">
+      <b>分级</b>
+      分位数分级（积雪深度 6 级 / 降水量 5 级），每级站点数大致相等；
+      断点由脚本离线预计算，前端只读不重算。
+      选分位数而非 Jenks：站点均值极度右偏，等间距或自然断点会把约 90% 的站点压进最低一级，图面无色差。
+    </div>
+    <div class="method-sec">
+      <b>趋势</b>
+      Theil-Sen 稳健斜率（单位：每 10 年变化量）+ Mann-Kendall 非参数检验（p &lt; 0.05 为显著）。
+    </div>
+    <div class="method-sec">
+      <b>投影</b>
+      平面为 Web Mercator（保角，高纬面积夸大）；球面为 Globe。全球尺度面积对比请用球面视图。
+    </div>
+    <div class="method-sec">
+      <b>版图</b>
+      底图无国界，仅供地理参照，不作国界表达；台湾、香港、澳门按省级标注，与大陆同色。
+      正式提交如需展示中国全图，须换用天地图/自然资源部标准底图并标注审图号。
+    </div>
+  </div>
+</div>
+
+<div id="credit">底图 © MapLibre Demo Tiles（仅供地理参照，不作国界表达）· 数据：全球站点逐年积雪深度 / 降水量观测 · 作者：张天润（202628012010011）· 中国科学院大学《现代地图学 · 互联网地图学》2026</div>
+
+<!-- ============================ 使用提示 ============================ -->
+<div id="hintModal">
+  <div class="hint-card">
+    <h2>这是一张可以自由切换的地图</h2>
+    <p class="lead">同一个数据集，四种看法。切换不会丢数据，随时可以换回来。</p>
+
+    <div class="hint-row">
+      <div class="ic">◼</div>
+      <div class="tx"><b>散点 / 热力 / 3D 柱</b>：右上角切换。散点看个体位置，热力看密度聚集，3D 柱用高度比数值大小。</div>
+    </div>
+    <div class="hint-row">
+      <div class="ic">↔</div>
+      <div class="tx"><b>雪深 ⇄ 降水</b>：同一批站点、同一套年份，只是换一个变量。</div>
+    </div>
+    <div class="hint-row">
+      <div class="ic">👆</div>
+      <div class="tx"><b>点一个站点 → 右下角弹出该站曲线</b>：近百年变化、趋势线、观测覆盖年一眼看完。<br>
+        放大到国家尺度再点更准（全球视角下 1 像素约 33 km）。</div>
+    </div>
+    <div class="hint-row">
+      <div class="ic">▭</div>
+      <div class="tx"><b>按住 Shift 拖拽</b>（或点「框选站点」）框住一片区域 → 面板变成「区域汇总 + 站点列表」，左侧可逐个切换。</div>
+    </div>
+    <div class="hint-row">
+      <div class="ic">🖐</div>
+      <div class="tx"><b>手势</b>：双指滑动缩放、右键拖拽（或双指拖拽）转动视角；3D 模式下可自由调整角度。</div>
+    </div>
+
+    <button class="go" id="hintGo">开始使用</button>
+  </div>
+</div>
+
+<div id="loading">
+  <div>
+    <div class="spinner"></div>
+    <div class="loading-text" id="loadingText">正在初始化地图…</div>
+  </div>
+</div>
+
+<div id="fatal">
+  <div class="fatal-box">
+    <h2 id="fatalTitle">无法加载数据</h2>
+    <p id="fatalBody"></p>
+  </div>
+</div>
+
+<!-- ==================================================================================
+     依赖库（CDN）
+     ================================================================================== -->
+<script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/deck.gl@9.1.2/dist.min.js"></script>
+<script src="https://unpkg.com/@deck.gl/mapbox@9.1.2/dist.min.js"></script>
+<script src="https://unpkg.com/d3@7.9.0/dist/d3.min.js"></script>
+<script src="https://unpkg.com/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+
+<script>
+/* ====================================================================================
+ * 全球百年气象站点时空演变
+ *   0 常量 / 1 状态 / 2 工具 / 3 数据 / 4 底图 / 5 视图
+ *   6 站点剖析 / 7 区域框选与汇总 / 8 UI / 9 事件与启动
+ * ==================================================================================== */
+
+/* ---------- 0. 常量 ---------- */
+const DATA_URL = { snow: './data/snow_data.geojson', prcp: './data/precip_data.geojson' };
+
+const YEAR_MIN = 1929, YEAR_MAX = 2025;
+const ALL_YEARS = [];
+for (let y = YEAR_MIN; y <= YEAR_MAX; y++) ALL_YEARS.push(y);
+
+/** 色板：感知均匀 + 色盲友好，方向为「低值暗 → 高值亮」 */
+const PALETTE = {
+  snow: ['#440154', '#414487', '#2a788e', '#22a884', '#7ad151', '#fde725'],
+  prcp: ['#081d58', '#253494', '#1d91c0', '#41b6c4', '#a1dab4', '#ffffcc']
+};
+
+const COLOR_MISSING = [104, 116, 130, 95];
+const BASEMAP_STYLE_URL = 'https://demotiles.maplibre.org/style.json';
+const VAR_LABEL = { snow: '积雪深度', prcp: '降水量' };
+
+/**
+ * 可选底图：天地图矢量（默认不启用）
+ * ------------------------------------------------------------------
+ * 启用方法：
+ *   1) 在 https://console.tianditu.gov.cn/ 申请「开发者token」（浏览器端 key）；
+ *   2) 在 https://console.tianditu.gov.cn/api?key=你的token&referer=你的域名
+ *      把你的域名加入 Referer 白名单（本地调试用 localhost）；
+ *   3) 填入下方 TIANDITU_TOKEN，并把 state.basemap 的初值改成 'tianditu'，
+ *      再把 buildDarkStyle() 里的底图源换成下面的 tiandituStyle()。
+ *
+ * 用途：正式提交若需展示中国全图，天地图（含审图号）或自然资源部标准地图
+ * 是合规底图；demotiles 仅供地理参照，不作国界表达。
+ */
+const TIANDITU_TOKEN = '';   // ← 留空即不启用
+
+/** 生成天地图深色风格的 style 对象（仅在填入 token 后可用） */
+function tiandituStyle() {
+  const t = TIANDITU_TOKEN;
+  const base = `https://t{s}.tianditu.gov.cn/vec_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=vec&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${t}`;
+  return {
+    version: 8,
+    glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
+    sources: {
+      tianditu: {
+        type: 'raster', tiles: [
+          base.replace('{s}', '0'), base.replace('{s}', '1'),
+          base.replace('{s}', '2'), base.replace('{s}', '3')
+        ],
+        tileSize: 256, attribution: '© 天地图'
+      }
+    },
+    layers: [
+      { id: 'bg', type: 'background', paint: { 'background-color': '#06090d' } },
+      { id: 'tdt', type: 'raster', source: 'tianditu' }
+    ]
+  };
+}
+
+// 3D 柱基准高度（米）。实际高度再乘一个随缩放变化的系数，保证不同缩放下视觉高度稳定
+const COLUMN_BASE_HEIGHT = 900000;
+const COLUMN_GAMMA = 0.62;          // <1：压缩长尾；越大差异越强
+
+/* ---------- 1. 状态 ---------- */
+const state = { variable: 'snow', view: 'scatter', year: 2024, basemap: 'noborder', selectMode: false, projection: 'mercator' };
+
+const store = {};
+let map = null, overlay = null;
+let playing = false, playTimer = null;
+
+// 区域选择
+// ids 存站号（跨图层通用），不存 feature —— feature 属于某个具体图层，
+// 切变量后会失效；站号在雪深/降水两个图层里都能查到。
+const region = { active: false, ids: [], activeIdx: -1 };
+let selectedId = null;
+
+/* ---------- 2. 工具 ---------- */
+const hexToRgb = hex => { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+const hexToRgba = (hex, a) => { const c = hexToRgb(hex); return [c[0], c[1], c[2], a]; };
+const fmt = (v, d) => (v === null || v === undefined || Number.isNaN(v)) ? '缺测' : Number(v).toFixed(d);
+
+function showFatal(title, html) {
+  document.getElementById('fatalTitle').textContent = title;
+  document.getElementById('fatalBody').innerHTML = html;
+  document.getElementById('fatal').classList.add('show');
+  document.getElementById('loading').classList.add('done');
+}
+function setLoading(t) { document.getElementById('loadingText').innerHTML = t; }
+
+let toastTimer = null;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+function waitForMapReady(m, timeoutMs) {
+  return new Promise(resolve => {
+    if (m.loaded()) return resolve(true);
+    let settled = false;
+    const done = ok => { if (!settled) { settled = true; resolve(ok); } };
+    m.once('load', () => done(true));
+    m.once('style.load', () => done(true));
+    setTimeout(() => done(false), timeoutMs);
+  });
+}
+
+/* ---------- 3. 数据 ---------- */
+async function loadLayer(key, url) {
+  const fc = await d3.json(url);            // d3.json 异步读取
+
+  const years = fc.meta.years;
+  const yearIndex = new Map();
+  years.forEach((y, i) => yearIndex.set(y, i));
+
+  const byId = new Map();
+  fc.features.forEach(f => byId.set(f.properties.id, f));
+
+  const breaks = fc.meta.breaks_mean || [];
+  const scale = d3.scaleThreshold().domain(breaks).range(PALETTE[key].slice(0, breaks.length + 1));
+
+  const counts = new Array(years.length).fill(0);
+  fc.features.forEach(f => {
+    const v = f.properties.v;
+    for (let i = 0; i < v.length; i++) if (v[i] !== null && v[i] !== undefined) counts[i]++;
+  });
+
+  store[key] = {
+    features: fc.features, meta: fc.meta, yearIndex, byId, scale, breaks,
+    min: fc.meta.value_min ?? 0, max: fc.meta.value_max ?? 1, counts
+  };
+  return store[key];
+}
+
+function valueAt(feature, idxMap, year) {
+  const i = idxMap.get(year);
+  if (i === undefined) return null;
+  const v = feature.properties.v[i];
+  return (v === null || v === undefined) ? null : v;
+}
+
+/* ---------- 4. 底图 ---------- */
+async function buildDarkStyle() {
+  let style;
+  try { style = await d3.json(BASEMAP_STYLE_URL); }
+  catch (e) { console.warn('底图样式下载失败', e); return BASEMAP_STYLE_URL; }
+
+  const dark = {
+    'background':         { 'background-color': '#06090d' },
+    'coastline':          { 'line-color': '#4a6d8c', 'line-width': 1.2 },
+    'countries-fill':     { 'fill-color': '#1e2a38', 'fill-opacity': 1 },
+    'countries-boundary': { 'line-color': '#2b3b4c', 'line-width': 0.9, 'line-opacity': 0.9 },
+    'geolines':           { 'line-color': '#1d2937', 'line-width': 0.7 },
+    'geolines-label':     { 'text-color': '#54697d', 'text-halo-color': '#06090d', 'text-halo-width': 1 },
+    'countries-label':    { 'text-color': '#6b8299', 'text-halo-color': '#06090d', 'text-halo-width': 1.2 },
+    'crimea-fill':        { 'fill-color': '#1e2a38' }
+  };
+
+  style.layers.forEach(layer => {
+    const p = dark[layer.id];
+    if (p) layer.paint = Object.assign({}, layer.paint || {}, p);
+    else {
+      if (layer.type === 'background') layer.paint = Object.assign({}, layer.paint, { 'background-color': '#06090d' });
+      if (layer.type === 'fill') layer.paint = Object.assign({}, layer.paint, { 'fill-color': '#1e2a38' });
+      if (layer.type === 'line') layer.paint = Object.assign({}, layer.paint, { 'line-color': '#2b3b4c' });
+      if (layer.type === 'symbol') layer.paint = Object.assign({}, layer.paint, { 'text-color': '#6b8299' });
+    }
+  });
+
+  /* 台湾、香港、澳门：从国家标签层剔除，另建省级标注层（字号更小、层级更低） */
+  const nameExpr = ['get', 'NAME'];
+  const SPECIAL_NAMES = ['Taiwan', 'TAIWAN', 'Taiwan, China', 'Hong Kong', 'Macau', 'Macao', 'MACAO'];
+  const isSpecial = ['match', nameExpr, SPECIAL_NAMES, true, false];
+  const specialText = ['match', nameExpr,
+    ['Taiwan', 'TAIWAN', 'Taiwan, China'], 'Taiwan Province',
+    ['Hong Kong'], 'Hong Kong SAR',
+    ['Macau', 'Macao', 'MACAO'], 'Macau SAR', ''];
+
+  const labelLayer = style.layers.find(l => l.id === 'countries-label');
+  if (labelLayer) labelLayer.filter = ['all', ['!', isSpecial]];
+
+  style.layers.push({
+    id: 'special-admin-label', type: 'symbol', source: 'maplibre',
+    'source-layer': 'centroids', filter: isSpecial, minzoom: 2,
+    layout: {
+      'text-field': specialText,
+      'text-font': ['Open Sans Semibold'],
+      'text-size': ['interpolate', ['linear'], ['zoom'], 2, 7, 4, 9, 6, 11],
+      'text-transform': 'none', 'text-max-width': 8
+    },
+    paint: { 'text-color': '#7b8fa4', 'text-halo-color': '#06090d', 'text-halo-width': 1.1 }
+  });
+
+  const onTop = ['coastline', 'geolines', 'special-admin-label'];
+  style.layers = [
+    ...style.layers.filter(l => !onTop.includes(l.id)),
+    ...style.layers.filter(l => onTop.includes(l.id))
+  ];
+  return style;
+}
+
+function applyBasemapMode() {
+  if (!map) return;
+  ['countries-boundary', 'crimea-fill'].forEach(id => {
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', state.basemap === 'border' ? 'visible' : 'none');
+  });
+  if (map.getLayer('countries-boundary')) {
+    map.setPaintProperty('countries-boundary', 'line-color', state.basemap === 'border' ? '#415a72' : '#2b3b4c');
+  }
+}
+
+/**
+ * 投影切换：平面（Web Mercator）↔ 球面（Globe）。
+ *
+ * 地图学理由：Web Mercator 是保角投影，纬度越高东西方向拉伸越厉害，
+ * 面积被严重夸大（格陵兰看起来和非洲一样大）。全球尺度的面积/密度对比
+ * 不应直接用平面投影，而应改用等面积或球面投影。
+ *
+ * 说明：Globe 与 Mercator 的面积感受不同，但 Globe 也不是严格等面积投影，
+ * 因此图注同时说明两者差异，避免误读。
+ */
+function applyProjection() {
+  const note = document.getElementById('projectionNote');
+  if (!map || !map.setProjection) {
+    // 极老版本 MapLibre 没有投影 API —— 如实说明，不伪造功能
+    if (note) note.textContent = '当前底图引擎不支持投影切换，仅平面视图。';
+    return;
+  }
+  try {
+    if (state.projection === 'globe') {
+      map.setProjection({ type: 'globe' });
+      if (note) note.textContent = '球面（Globe）：按地球真实形状显示，规避平面投影在高纬的面积夸大。';
+    } else {
+      map.setProjection({ type: 'mercator' });
+      if (note) note.textContent = '平面（Web Mercator）：保角，纬度越高面积夸越大，全球面积对比请切「球面」。';
+    }
+  } catch (e) {
+    console.warn('投影切换失败', e);
+    if (note) note.textContent = '投影切换失败：' + (e && e.message ? e.message : e);
+  }
+}
+
+/* ---------- 5. 三种视图 ---------- */
+/** 复位视图：回到默认中心 / 缩放 / 俯仰（3D 模式保留俯仰角） */
+function resetView() {
+  if (!map) return;
+  map.flyTo({
+    center: [20, 22], zoom: 1.25,
+    pitch: state.view === 'bar3d' ? 55 : 0,
+    bearing: state.view === 'bar3d' ? -20 : 0,
+    duration: 800
+  });
+}
+
+/**
+ * 按右上角控件列的实际位置，限制剖析面板的高度，
+ * 保证面板**顶边始终低于控件列底边**，绝不遮挡「变量 / 视图 / 投影 / 底图」控件。
+ *
+ * 为什么用 JS 算而不是写死 CSS calc：
+ * 控件列的高度会随内容变化（投影说明文字换行、窄屏断点切换等），
+ * 写死的常数迟早会失效。实测比约定可靠。
+ */
+function fitChartPanel() {
+  const panel = document.getElementById('hud-chart');
+  const col = document.getElementById('rightColumn');
+  if (!panel || !col) return;
+
+  // 框选面板打开时，窄屏下把控件列收成窄边（CSS 负责外观）
+  document.body.classList.toggle('region-open', region.active);
+
+  const isMobile = window.matchMedia('(max-width: 768px)').matches;
+  const vh = window.innerHeight;
+
+  // 面板底部到视口底部的距离（桌面 = bottom:112px；窄屏 = bottom:78px）
+  const bottomGap = isMobile ? 78 : 112;
+  // 控件列底边再留 10px 间隙
+  const gap = 10;
+
+  // 读控件列底边前先强制一次重排，否则拿到的是加 class 之前的旧尺寸
+  void document.body.offsetHeight;
+
+  // 控件列底边（窄屏收窄后会更矮 → 面板能更高）
+  const limit = col.getBoundingClientRect().bottom + gap;
+  const maxH = Math.max(120, vh - bottomGap - limit);
+
+  if (isMobile) {
+    panel.style.maxHeight = Math.round(maxH) + 'px';
+  } else {
+    panel.style.height = Math.round(maxH) + 'px';
+  }
+}
+function colorFor(feature, year) {
+  const d = store[state.variable];
+  const v = valueAt(feature, d.yearIndex, year);
+  if (v === null) return state.view === 'bar3d' ? [0, 0, 0, 0] : COLOR_MISSING;
+  return hexToRgba(d.scale(v), state.view === 'heat' ? 70 : 240);
+}
+
+function weightFor(feature, year) {
+  const d = store[state.variable];
+  const v = valueAt(feature, d.yearIndex, year);
+  if (v === null) return 0;
+  return Math.max(0.05, Math.min(1, (v - d.min) / Math.max(1e-9, d.max - d.min)));
+}
+
+/** 3D 柱高度的缩放系数：随缩放反向变化，避免放大后柱子冲出屏幕 */
+function columnScale() {
+  const z = map ? map.getZoom() : 1.25;
+  return Math.max(0.05, Math.min(1.7, Math.pow(2, 1.25 - z)));
+}
+
+function elevationFor(feature, year) {
+  const d = store[state.variable];
+  const v = valueAt(feature, d.yearIndex, year);
+  if (v === null) return 0;
+  // 幂次压缩：既保留量级差，又不让少数极值站压平其余柱子
+  return Math.pow(Math.max(0, v) / d.max, COLUMN_GAMMA) * COLUMN_BASE_HEIGHT * columnScale();
+}
+
+function buildDeckLayers() {
+  const d = store[state.variable];
+  if (!d) return [];
+  const year = state.year;
+
+  // 框选区域的站点高亮层：始终叠在最上层，标出"当前框中的这批站"
+  const layers = [];
+  if (region.active && region.ids.length) {
+    const sel = new Set(region.ids);
+    // 当前图层里能对上号的站（没有的站也要能高亮，所以另取降水层）
+    const hlData = [];
+    const seen = new Set();
+    for (const key of ['snow', 'prcp']) {
+      const dk = store[key];
+      if (!dk) continue;
+      for (const f of dk.features) {
+        const id = f.properties.id;
+        if (!sel.has(id) || seen.has(id)) continue;
+        seen.add(id);
+        hlData.push(f);
+      }
+    }
+    layers.push(new deck.ScatterplotLayer({
+      id: 'region-highlight-layer', data: hlData, pickable: false,
+      getPosition: f => f.geometry.coordinates,
+      getRadius: 9, radiusUnits: 'pixels', radiusMinPixels: 6,
+      stroked: true, filled: false,
+      getLineColor: [255, 255, 255, 235],
+      lineWidthUnits: 'pixels', getLineWidth: 1.4
+    }));
+
+    // 左侧列表当前选中的那个站：再套一圈更醒目的环
+    const st = regionStations()[region.activeIdx];
+    if (st) {
+      let coord = null;
+      for (const key of ['snow', 'prcp']) {
+        const dk = store[key];
+        if (!dk) continue;
+        const f = dk.byId.get(st.id);
+        if (f) { coord = f.geometry.coordinates; break; }
+      }
+      if (coord) {
+        layers.push(new deck.ScatterplotLayer({
+          id: 'region-focus-layer', data: [{ geometry: { coordinates: coord } }],
+          pickable: false,
+          getPosition: d => d.geometry.coordinates,
+          getRadius: 15, radiusUnits: 'pixels', radiusMinPixels: 10,
+          stroked: true, filled: false,
+          getLineColor: [65, 182, 196, 255],
+          lineWidthUnits: 'pixels', getLineWidth: 2
+        }));
+      }
+    }
+  }
+
+  // ① 热力：不叠散点
+  if (state.view === 'heat') {
+    const data = d.features.filter(f => valueAt(f, d.yearIndex, year) !== null);
+    layers.push(new deck.HeatmapLayer({
+      id: 'heat-layer', data, pickable: false,
+      getPosition: f => f.geometry.coordinates,
+      getWeight: f => weightFor(f, year),
+      radiusPixels: 30, intensity: 2.0, threshold: 0.10,
+      colorRange: PALETTE[state.variable].slice(0, 6).map(hexToRgb)
+    }));
+    return layers;
+  }
+
+  // ② 3D 柱
+  if (state.view === 'bar3d') {
+    const data = d.features.filter(f => valueAt(f, d.yearIndex, year) !== null);
+    layers.push(new deck.ColumnLayer({
+      id: 'bar3d-layer', data, pickable: true,
+      diskResolution: 4,
+      radius: 26000, radiusMinPixels: 1.2,
+      extruded: true, elevationScale: 1,
+      getPosition: f => f.geometry.coordinates,
+      getElevation: f => elevationFor(f, year),
+      getFillColor: f => colorFor(f, year),
+      getLineColor: [8, 12, 18, 110],
+      material: { ambient: 0.6, diffuse: 0.5, shininess: 20, specularColor: [40, 52, 64] },
+      onClick: info => { if (info.object) selectStation(info.object.properties.id); }
+    }));
+    return layers;
+  }
+
+  // ③ 散点
+  layers.push(new deck.ScatterplotLayer({
+    id: 'station-layer', data: d.features, pickable: true,
+    autoHighlight: true, highlightColor: [255, 255, 255, 230],
+    getPosition: f => f.geometry.coordinates,
+    getRadius: f => (valueAt(f, d.yearIndex, year) === null ? 1.9 : 3.2),
+    radiusUnits: 'pixels', radiusMinPixels: 1, radiusMaxPixels: 14,
+    getFillColor: f => colorFor(f, year),
+    getLineColor: [8, 12, 18, 170],
+    lineWidthUnits: 'pixels', getLineWidth: 0.5, stroked: true,
+    updateTriggers: { getFillColor: [year, state.variable], getRadius: [year, state.variable] },
+    onClick: info => { if (info.object) selectStation(info.object.properties.id); }
+  }));
+  return layers;
+}
+
+function refreshDeck() {
+  if (!overlay) return;
+  overlay.setProps({ layers: buildDeckLayers() });
+}
+
+/** 进入/离开 3D 时给一个合适的初始视角；进入后仍可自由拖拽调整 */
+function applyViewCamera() {
+  if (!map) return;
+  if (state.view === 'bar3d') {
+    map.easeTo({ pitch: 55, bearing: -20, duration: 800 });
+  } else {
+    map.easeTo({ pitch: 0, bearing: 0, duration: 700 });
+  }
+}
+
+function nearestStation(lngLat, maxPx) {
+  const d = store[state.variable];
+  if (!d) return null;
+  const p0 = map.project(lngLat);
+  let best = null, bestD2 = maxPx * maxPx;
+  for (const f of d.features) {
+    if (valueAt(f, d.yearIndex, state.year) === null) continue;
+    const p = map.project(f.geometry.coordinates);
+    const dx = p.x - p0.x, dy = p.y - p0.y, d2 = dx * dx + dy * dy;
+    if (d2 < bestD2) { bestD2 = d2; best = f; }
+  }
+  return best;
+}
+
+/* ---------- 6. 站点剖析 ---------- */
+/** Theil-Sen 稳健拟合：斜率取所有点对斜率的中位数 */
+function senFit(years, values) {
+  const pts = [];
+  for (let i = 0; i < years.length; i++) {
+    if (values[i] !== null && values[i] !== undefined) pts.push([years[i], values[i]]);
+  }
+  if (pts.length < 10) return null;
+
+  const slopes = [];
+  for (let i = 0; i < pts.length; i++) {
+    for (let j = i + 1; j < pts.length; j++) {
+      const dx = pts[j][0] - pts[i][0];
+      if (dx !== 0) slopes.push((pts[j][1] - pts[i][1]) / dx);
+    }
+  }
+  if (!slopes.length) return null;
+  slopes.sort((a, b) => a - b);
+  const slope = slopes[Math.floor(slopes.length / 2)];
+  const inter = pts.map(p => p[1] - slope * p[0]).sort((a, b) => a - b);
+  return { slope, intercept: inter[Math.floor(inter.length / 2)], n: pts.length,
+           y0: pts[0][0], y1: pts[pts.length - 1][0] };
+}
+
+function seriesOf(feature, key) {
+  if (!feature) return ALL_YEARS.map(() => null);
+  const d = store[key];
+  return ALL_YEARS.map(y => valueAt(feature, d.yearIndex, y));
+}
+
+/**
+ * 统一渲染折线图（单站 / 区域汇总共用）
+ *
+ * 双变量同图（雪深左轴 / 降水右轴），但**当前选中的变量画得更实**，
+ * 另一个变量淡出 —— 这样切变量时能立刻看出"现在看的是哪条"。
+ * opts.focusVar 指定强调哪一个（'snow' / 'prcp'），不传则两条同等显示。
+ */
+function renderChart(snowSeries, prcpSeries, opts) {
+  const traces = [];
+  const focus = opts.focusVar || null;
+  const snowOn = focus !== 'prcp';
+  const prcpOn = focus !== 'snow';
+  const snowColor = '#7ad151', prcpColor = '#41b6c4';
+  const snowAlpha = snowOn ? 1 : 0.34;
+  const prcpAlpha = prcpOn ? 1 : 0.34;
+  const snowWidth = snowOn ? 1.9 : 1.1;
+  const prcpWidth = prcpOn ? 1.9 : 1.1;
+
+  if (opts.hasSnow) {
+    traces.push({
+      x: ALL_YEARS, y: snowSeries, type: 'scatter', mode: 'lines',
+      name: opts.snowName || '积雪深度 (mm)', yaxis: 'y',
+      line: { color: snowColor, width: snowWidth }, connectgaps: false,
+      opacity: snowAlpha,
+      hovertemplate: '%{x} 年<br>' + (opts.snowName || '积雪深度') + ' %{y:.1f} mm<extra></extra>'
+    });
+    const fit = senFit(ALL_YEARS, snowSeries);
+    if (fit) {
+      traces.push({
+        x: [fit.y0, fit.y1],
+        y: [fit.slope * fit.y0 + fit.intercept, fit.slope * fit.y1 + fit.intercept],
+        type: 'scatter', mode: 'lines', name: '雪深趋势', yaxis: 'y',
+        line: { color: snowColor, width: 1.1, dash: 'dot' }, opacity: snowAlpha,
+        hoverinfo: 'skip', showlegend: false
+      });
+    }
+  }
+
+  if (opts.hasPrcp) {
+    traces.push({
+      x: ALL_YEARS, y: prcpSeries, type: 'scatter', mode: 'lines',
+      name: opts.prcpName || '降水量 (mm/d)', yaxis: 'y2',
+      line: { color: prcpColor, width: prcpWidth }, connectgaps: false,
+      opacity: prcpAlpha,
+      hovertemplate: '%{x} 年<br>' + (opts.prcpName || '降水量') + ' %{y:.2f} mm/d<extra></extra>'
+    });
+    const fit = senFit(ALL_YEARS, prcpSeries);
+    if (fit) {
+      traces.push({
+        x: [fit.y0, fit.y1],
+        y: [fit.slope * fit.y0 + fit.intercept, fit.slope * fit.y1 + fit.intercept],
+        type: 'scatter', mode: 'lines', name: '降水趋势', yaxis: 'y2',
+        line: { color: prcpColor, width: 1.1, dash: 'dot' }, opacity: prcpAlpha,
+        hoverinfo: 'skip', showlegend: false
+      });
+    }
+  }
+
+  const layout = {
+    margin: { l: 40, r: 46, t: 6, b: 20 },
+    paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
+    font: { color: '#94a7bb', size: 10, family: 'Inter, PingFang SC, sans-serif' },
+    showlegend: true,
+    legend: { orientation: 'h', x: 0, y: 1.16, font: { size: 9.5 } },
+    hovermode: 'x unified',
+    xaxis: { gridcolor: 'rgba(120,150,180,0.10)', zeroline: false, tickfont: { size: 9 }, dtick: 20 },
+    yaxis: {
+      title: opts.hasSnow ? { text: 'mm', font: { size: 9 }, standoff: 4 } : undefined,
+      gridcolor: 'rgba(120,150,180,0.10)', zeroline: false, tickfont: { size: 9, color: '#7ad151' }
+    },
+    yaxis2: {
+      title: opts.hasPrcp ? { text: 'mm/d', font: { size: 9 }, standoff: 4 } : undefined,
+      overlaying: 'y', side: 'right', gridcolor: 'rgba(0,0,0,0)', zeroline: false,
+      tickfont: { size: 9, color: '#41b6c4' }, showgrid: false
+    }
+  };
+
+  document.getElementById('hud-chart').classList.add('visible');
+  document.getElementById('hud-chart').classList.remove('collapsed');
+  fitChartPanel();        // 面板尺寸避开右上角控件列
+
+  Plotly.react('plot', traces, layout, { displayModeBar: false, responsive: true })
+    .then(() => Plotly.Plots.resize('plot'));
+
+  // 观测覆盖条
+  document.getElementById('coverage').innerHTML = ALL_YEARS.map((y, i) => {
+    const hasS = snowSeries[i] !== null && snowSeries[i] !== undefined;
+    const hasP = prcpSeries[i] !== null && prcpSeries[i] !== undefined;
+    return `<i class="${hasS ? 'has has-snow' : (hasP ? 'has' : '')}" title="${y}"></i>`;
+  }).join('');
+}
+
+/** 统计标签 */
+function chipsFor(fitS, fitP, pS, pP, nS, nP) {
+  const chips = [];
+  if (fitS) {
+    const s = fitS.slope * 10;
+    const sig = (pS !== null && pS !== undefined && pS < 0.05) ? ' sig' : '';
+    chips.push(`<span class="stat snow${sig}">雪深 <b>${s >= 0 ? '+' : ''}${s.toFixed(1)}</b> mm/10a` +
+      (pS !== null && pS !== undefined ? ` · p=${pS.toFixed(3)}` : '') + `</span>`);
+  } else if (nS > 0) {
+    chips.push(`<span class="stat snow">雪深仅 <b>${nS}</b> 年 · 少于 10 年，未估趋势</span>`);
+  }
+  if (fitP) {
+    const s = fitP.slope * 10;
+    const sig = (pP !== null && pP !== undefined && pP < 0.05) ? ' sig' : '';
+    chips.push(`<span class="stat prcp${sig}">降水 <b>${s >= 0 ? '+' : ''}${s.toFixed(2)}</b> mm/d per 10a` +
+      (pP !== null && pP !== undefined ? ` · p=${pP.toFixed(3)}` : '') + `</span>`);
+  } else if (nP > 0) {
+    chips.push(`<span class="stat prcp">降水仅 <b>${nP}</b> 年 · 少于 10 年，未估趋势</span>`);
+  }
+  return chips.join('');
+}
+
+function selectStation(stationId) {
+  const snowF = store.snow ? store.snow.byId.get(stationId) : null;
+  const prcpF = store.prcp ? store.prcp.byId.get(stationId) : null;
+  if (!snowF && !prcpF) return;
+
+  selectedId = stationId;
+  region.active = false;
+  region.ids = [];
+  document.getElementById('hud-chart').classList.remove('wide');
+  document.getElementById('stationList').innerHTML = '';
+  fitChartPanel();        // 控件列恢复原状
+  refreshDeck();          // 清掉框选高亮环
+
+  const ref = snowF || prcpF;
+  const props = ref.properties;
+  const snowSeries = seriesOf(snowF, 'snow');
+  const prcpSeries = seriesOf(prcpF, 'prcp');
+
+  renderChart(snowSeries, prcpSeries, {
+    hasSnow: !!snowF, hasPrcp: !!prcpF,
+    focusVar: state.variable,
+    snowName: '积雪深度 (mm)', prcpName: '降水量 (mm/d)'
+  });
+
+  document.getElementById('chartTitle').textContent = `${props.name || '未知站点'} · ${stationId}`;
+  // 海拔缺测哨兵：原始 shp 用 -999.9 表示"无高程数据"（高山站较常见），
+  // 不是真实海拔 —— 必须排除，否则面板上会出现"海拔 -999.9 m"。
+  const elevRaw = props.elev;
+  const elev = (elevRaw === null || elevRaw === undefined || elevRaw <= -999)
+    ? '海拔未知' : `海拔 ${elevRaw} m`;
+  const parts = [elev];
+  if (snowF) parts.push(`雪深 ${snowF.properties.n} 年`);
+  if (prcpF) parts.push(`降水 ${prcpF.properties.n} 年`);
+  document.getElementById('chartMeta').textContent = parts.join(' · ');
+
+  document.getElementById('chartStats').innerHTML = chipsFor(
+    senFit(ALL_YEARS, snowSeries), senFit(ALL_YEARS, prcpSeries),
+    snowF ? snowF.properties.p : null, prcpF ? prcpF.properties.p : null,
+    snowF ? snowF.properties.n : 0, prcpF ? prcpF.properties.n : 0
+  );
+
+  document.getElementById('covMid').textContent = '观测覆盖年';
+}
+
+/* ---------- 7. 区域框选与汇总 ---------- */
+/**
+ * 区域汇总：逐年计算框内所有有效站点的平均值。
+ * 只统计"该年有观测"的站点，避免某年站点少时被少数站代表。
+ *
+ * 注意：region.ids 是**站号数组**（不是 feature 数组），
+ * 因此框选结果与"当前选中的变量图层"无关 —— 切到降水量后，
+ * 左侧列表仍然是同一批站点，只是曲线换成降水口径。
+ */
+function aggregateRegion(stations) {
+  const ds = store.snow, dp = store.prcp;
+  const snowSeries = ALL_YEARS.map(() => null);
+  const prcpSeries = ALL_YEARS.map(() => null);
+
+  ALL_YEARS.forEach((y, i) => {
+    const is = ds.yearIndex.get(y);
+    if (is !== undefined) {
+      let sum = 0, n = 0;
+      for (const s of stations) {
+        const sf = ds.byId.get(s.id);
+        if (!sf) continue;
+        const v = sf.properties.v[is];
+        if (v !== null && v !== undefined) { sum += v; n++; }
+      }
+      if (n) snowSeries[i] = sum / n;
+    }
+    const ip = dp.yearIndex.get(y);
+    if (ip !== undefined) {
+      let sum = 0, n = 0;
+      for (const s of stations) {
+        const pf = dp.byId.get(s.id);
+        if (!pf) continue;
+        const v = pf.properties.v[ip];
+        if (v !== null && v !== undefined) { sum += v; n++; }
+      }
+      if (n) prcpSeries[i] = sum / n;
+    }
+  });
+  return { snowSeries, prcpSeries };
+}
+
+/**
+ * 框选结果的站点列表。
+ * 以"站号"为主键，这样：
+ *   - 列表项在切换雪深/降水时保持稳定（不会因为图层不同而错位）；
+ *   - 每个站都能同时查到雪深与降水两套序列。
+ * 返回 [{ id, name, hasSnow, hasPrcp }]
+ */
+function regionStations() {
+  const ds = store.snow, dp = store.prcp;
+  return region.ids.map(id => {
+    const sf = ds ? ds.byId.get(id) : null;
+    const pf = dp ? dp.byId.get(id) : null;
+    const ref = sf || pf;
+    return {
+      id,
+      name: (ref && ref.properties.name) || id,
+      hasSnow: !!sf,
+      hasPrcp: !!pf
+    };
+  });
+}
+
+function renderRegionPanel() {
+  const panel = document.getElementById('hud-chart');
+  panel.classList.add('wide', 'visible');
+  fitChartPanel();        // 框选面板更大，必须重新避开右上角控件列
+
+  const stations = regionStations();
+  const n = stations.length;
+
+  // 左侧切换栏：变量切换条 + "全部 N 站平均" + 逐站列表
+  // 每次整体重建（变量切换条也一起重建，避免 innerHTML 冲掉后取不到节点）
+  const list = document.getElementById('stationList');
+  const shown = stations.slice(0, 200);
+  const html =
+    `<div class="list-var" id="regionVar">` +
+      `<button data-rvar="snow" class="${state.variable === 'snow' ? 'active' : ''}">雪深</button>` +
+      `<button data-rvar="prcp" class="${state.variable === 'prcp' ? 'active' : ''}">降水</button>` +
+    `</div>` +
+    `<div class="hdr">区域汇总</div>` +
+    `<div class="item agg ${region.activeIdx === -1 ? 'active' : ''}" data-idx="-1">全部 ${n} 站平均</div>` +
+    `<div class="hdr" style="margin-top:6px">框内站点</div>` +
+    shown.map((s, i) =>
+      `<div class="item ${region.activeIdx === i ? 'active' : ''}" data-idx="${i}" title="${s.name}">` +
+      `${s.name}</div>`).join('') +
+    (n > shown.length ? `<div class="hdr">…另有 ${n - shown.length} 站未列出</div>` : '');
+
+  list.innerHTML = html;
+
+  // 变量切换条（面板内直接切雪深 / 降水）
+  list.querySelectorAll('#regionVar button').forEach(b => {
+    b.addEventListener('click', () => switchVariable(b.dataset.rvar));
+  });
+
+  // 列表项：切换单站 / 区域平均
+  list.querySelectorAll('.item').forEach(el => {
+    el.addEventListener('click', () => {
+      region.activeIdx = Number(el.dataset.idx);
+      renderRegionPanel();
+      refreshDeck();        // 更新地图上"当前选中站"的高亮环
+    });
+  });
+
+  if (region.activeIdx === -1) {
+    // 区域汇总视图
+    const { snowSeries, prcpSeries } = aggregateRegion(stations);
+    renderChart(snowSeries, prcpSeries, {
+      hasSnow: true, hasPrcp: true,
+      focusVar: state.variable,
+      snowName: '区域平均雪深 (mm)', prcpName: '区域平均降水 (mm/d)'
+    });
+
+    document.getElementById('chartTitle').textContent = `区域汇总 · ${n} 个站点`;
+    document.getElementById('chartMeta').textContent = '框选范围内的年均值（仅统计该年有观测的站点）';
+
+    // 趋势显著站点占比（Mann-Kendall p < 0.05；两个变量各自取自己那一层的 p）
+    let sigS = 0, sigP = 0, nS = 0, nP = 0;
+    for (const s of stations) {
+      const sf = store.snow.byId.get(s.id);
+      if (sf) {
+        nS++;
+        if (sf.properties.p !== null && sf.properties.p !== undefined && sf.properties.p < 0.05) sigS++;
+      }
+      const pf = store.prcp.byId.get(s.id);
+      if (pf) {
+        nP++;
+        if (pf.properties.p !== null && pf.properties.p !== undefined && pf.properties.p < 0.05) sigP++;
+      }
+    }
+
+    document.getElementById('chartStats').innerHTML =
+      `<span class="stat">站数 <b>${n}</b></span>` +
+      `<span class="stat snow">雪深趋势显著 <b>${sigS}</b>/${nS}</span>` +
+      `<span class="stat prcp">降水趋势显著 <b>${sigP}</b>/${nP}</span>`;
+    document.getElementById('covMid').textContent = '区域内至少 1 站有观测';
+  } else {
+    // 单个站点：从站号反查两个图层，两条曲线一次画全
+    const s = stations[region.activeIdx];
+    const snowF = store.snow.byId.get(s.id);
+    const prcpF = store.prcp.byId.get(s.id);
+    const snowSeries = seriesOf(snowF, 'snow');
+    const prcpSeries = seriesOf(prcpF, 'prcp');
+    renderChart(snowSeries, prcpSeries, {
+      hasSnow: !!snowF, hasPrcp: !!prcpF,
+      focusVar: state.variable,
+      snowName: '积雪深度 (mm)', prcpName: '降水量 (mm/d)'
+    });
+    document.getElementById('chartTitle').textContent = `${s.name} · ${s.id}`;
+    document.getElementById('chartMeta').textContent =
+      `框内第 ${region.activeIdx + 1} / ${n} 个站点` +
+      (s.hasSnow && s.hasPrcp ? ' · 雪深与降水均可用' :
+        s.hasSnow ? ' · 仅积雪深度' : ' · 仅降水量');
+    document.getElementById('chartStats').innerHTML = chipsFor(
+      senFit(ALL_YEARS, snowSeries), senFit(ALL_YEARS, prcpSeries),
+      snowF ? snowF.properties.p : null, prcpF ? prcpF.properties.p : null,
+      snowF ? snowF.properties.n : 0, prcpF ? prcpF.properties.n : 0
+    );
+    document.getElementById('covMid').textContent = '观测覆盖年';
+  }
+}
+
+/**
+ * 变量切换时，如果处于区域模式，就地刷新面板。
+ * 需求："框选多个站点时，左侧拉栏显示不同站点，且能随时切换降雪深度和降水量"
+ */
+function refreshRegionIfActive() {
+  if (region.active) {
+    region.activeIdx = Math.min(region.activeIdx, region.ids.length - 1);
+    renderRegionPanel();
+  }
+}
+
+function selectRegion(features) {
+  if (!features.length) { toast('框内没有当年有观测的站点，换个范围试试'); return; }
+  region.active = true;
+  // 存站号而不是 feature —— 这样切变量时列表与曲线都稳定
+  region.ids = features.map(f => f.properties.id);
+  region.activeIdx = -1;
+  renderRegionPanel();
+  refreshDeck();          // 画上框内站点的高亮环
+  toast(`已框选 ${region.ids.length} 个站点，可点击左侧列表逐个查看`);
+}
+
+/**
+ * 找出矩形（屏幕像素）内的站点。
+ *
+ * 关键：同时取**雪深与降水两个图层**的并集，而不是只看当前变量图层。
+ * 理由：需求是"框选多个站点，左侧拉栏显示不同站点，且能随时切换降雪深度和降水量"。
+ * 若只取当前图层，切到降水量时框选就看不到仅有雪深的站，
+ * 切回雪深时列表也会缺失 —— 两个变量就无法互相切换、对比。
+ *
+ * 去重按站号（id），保证同一座站只出现一次。
+ * 每个站只要在任一图层"该年有观测"就入选（否则该年画不出点）。
+ */
+function stationsInRect(x1, y1, x2, y2) {
+  const minX = Math.min(x1, x2), maxX = Math.max(x1, x2);
+  const minY = Math.min(y1, y2), maxY = Math.max(y1, y2);
+  const seen = new Set();
+  const out = [];
+
+  for (const key of ['snow', 'prcp']) {
+    const d = store[key];
+    if (!d) continue;
+    for (const f of d.features) {
+      const id = f.properties.id;
+      if (seen.has(id)) continue;
+      // 该年在这个图层有观测才计入
+      if (valueAt(f, d.yearIndex, state.year) === null) continue;
+      const p = map.project(f.geometry.coordinates);
+      if (p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY) {
+        seen.add(id);
+        out.push(f);
+      }
+    }
+  }
+  return out;
+}
+
+/* ---------- 8. UI ---------- */
+function updateLegend() {
+  const d = store[state.variable];
+  if (!d) return;
+  const colors = PALETTE[state.variable].slice(0, d.breaks.length + 1);
+  const unit = d.meta.unit;
+  document.getElementById('legendTitle').textContent = d.meta.unit_label || VAR_LABEL[state.variable];
+
+  const box = document.getElementById('legendItems');
+  box.innerHTML = '';
+  const edges = [d.meta.value_min, ...d.breaks, d.meta.value_max];
+  for (let i = 0; i < colors.length; i++) {
+    const row = document.createElement('div');
+    row.className = 'legend-item';
+    row.innerHTML = `<span class="swatch" style="background:${colors[i]}"></span>` +
+      `<span><b>${fmt(edges[i], 1)}</b> – <b>${fmt(edges[i + 1], 1)}</b> ${unit}</span>`;
+    box.appendChild(row);
+  }
+  const miss = document.createElement('div');
+  miss.className = 'legend-item';
+  miss.innerHTML = `<span class="swatch" style="background:rgba(104,116,130,0.4)"></span><span>该年缺测 / 无观测</span>`;
+  box.appendChild(miss);
+
+  document.getElementById('legendNote').textContent =
+    state.view === 'heat'
+      ? '热力模式：颜色表示「站点密度 × 数值」的综合强度，与左侧分级数值不是一一对应。'
+      : `分位数分级（每级站点数大致相等）· ${state.view === 'bar3d' ? '柱高按 数值^0.62 压缩' : 'Viridis / YlGnBu 色板，色盲友好'}`;
+}
+
+function updateYearUI() {
+  document.getElementById('yearLabel').textContent = state.year;
+  const d = store[state.variable];
+  let count = 0;
+  if (d) {
+    const i = d.yearIndex.get(state.year);
+    if (i !== undefined) count = d.counts[i];
+  }
+  const el = document.getElementById('yearCount');
+  if (count === 0) {
+    el.innerHTML = `该年无${VAR_LABEL[state.variable]}观测 —— 空白不等于没有，而是没有台网`;
+  } else {
+    el.innerHTML = `该年有效站点 <b>${count.toLocaleString()}</b> · 单位 ${d.meta.unit}`;
+  }
+}
+
+function updateAll() {
+  refreshDeck();
+  updateYearUI();
+  // 区域模式下，年份变化要重算区域年均曲线
+  if (region.active) renderRegionPanel();
+}
+
+function updateTitleCounts() {
+  const parts = [];
+  if (store.snow) parts.push(`积雪 ${store.snow.features.length.toLocaleString()} 站`);
+  if (store.prcp) parts.push(`降水 ${store.prcp.features.length.toLocaleString()} 站`);
+  document.getElementById('subCounts').textContent = parts.join(' · ');
+}
+
+function syncSliderToYear() {
+  const i = ALL_YEARS.indexOf(state.year);
+  if (i >= 0) document.getElementById('yearSlider').value = i;
+}
+
+/**
+ * 切换观测变量。集中在一处，保证地图图例、散点着色、框选面板的变量状态永远一致。
+ * 框选模式下不重置区域：左侧列表与曲线就地刷新（需求：能随时切换雪深/降水）。
+ */
+function switchVariable(key) {
+  if (state.variable === key) return;
+  state.variable = key;
+  document.querySelectorAll('#segVariable button').forEach(b =>
+    b.classList.toggle('active', b.dataset.variable === key));
+  const d = store[key];
+  if (d && !d.yearIndex.has(state.year)) {
+    state.year = d.meta.years[d.meta.years.length - 1];
+    syncSliderToYear();
+  }
+  updateLegend();
+  updateAll();
+  if (region.active) {
+    refreshRegionIfActive();
+  } else if (selectedId) {
+    selectStation(selectedId);
+  }
+}
+
+/* ---------- 9. 事件与启动 ---------- */
+function bindEvents() {
+  document.querySelectorAll('#segVariable button').forEach(btn => {
+    btn.addEventListener('click', () => switchVariable(btn.dataset.variable));
+  });
+
+  document.querySelectorAll('#segView button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.view = btn.dataset.view;
+      document.querySelectorAll('#segView button').forEach(b => b.classList.toggle('active', b === btn));
+      updateLegend();
+      applyViewCamera();
+      refreshDeck();
+    });
+  });
+
+  document.querySelectorAll('#segBasemap button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.basemap = btn.dataset.basemap;
+      document.querySelectorAll('#segBasemap button').forEach(b => b.classList.toggle('active', b === btn));
+      applyBasemapMode();
+    });
+  });
+
+  // 投影切换（平面 / 球面）
+  document.querySelectorAll('#segProjection button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.projection = btn.dataset.projection;
+      document.querySelectorAll('#segProjection button').forEach(b => b.classList.toggle('active', b === btn));
+      applyProjection();
+    });
+  });
+
+  const slider = document.getElementById('yearSlider');
+  slider.addEventListener('input', () => {
+    state.year = ALL_YEARS[Number(slider.value)];
+    updateAll();
+  });
+
+  document.getElementById('playBtn').addEventListener('click', togglePlay);
+
+  document.getElementById('chartClose').addEventListener('click', () => {
+    document.getElementById('hud-chart').classList.remove('visible', 'wide');
+    selectedId = null;
+    region.active = false;
+    region.ids = [];
+    fitChartPanel();      // 控件列恢复原状
+    refreshDeck();        // 清掉框选高亮环
+  });
+
+  // 框选模式开关
+  const selBtn = document.getElementById('selectBtn');
+  selBtn.addEventListener('click', () => {
+    state.selectMode = !state.selectMode;
+    selBtn.classList.toggle('active', state.selectMode);
+    document.getElementById('map').classList.toggle('selecting', state.selectMode);
+    toast(state.selectMode ? '框选已开启：在地图上拖拽一个矩形' : '框选已关闭');
+  });
+
+  // 帮助
+  const modal = document.getElementById('hintModal');
+  document.getElementById('helpBtn').addEventListener('click', () => modal.classList.add('show'));
+  document.getElementById('hintGo').addEventListener('click', () => {
+    modal.classList.remove('show');
+    try { localStorage.setItem('gse_hint_seen', '1'); } catch (e) {}
+  });
+  modal.addEventListener('click', ev => {
+    if (ev.target === modal) { modal.classList.remove('show'); try { localStorage.setItem('gse_hint_seen', '1'); } catch (e) {} }
+  });
+
+  // 复位视图
+  document.getElementById('resetBtn').addEventListener('click', resetView);
+
+  // 图例胶囊（窄屏上点击标题展开/收起图例；宽屏上是纯标题，不受影响）
+  document.getElementById('legendTitle').addEventListener('click', () => {
+    document.getElementById('hud-legend').classList.toggle('open');
+  });
+
+  // 剖析面板收起 / 展开（窄屏抽屉）
+  document.getElementById('chartCollapse').addEventListener('click', () => {
+    const c = document.getElementById('hud-chart');
+    c.classList.toggle('collapsed');
+  });
+
+  // 窄屏框选时：右上控件收成窄边，点窄边可把控件展开成浮层
+  document.getElementById('hud-controls').addEventListener('click', ev => {
+    if (!document.body.classList.contains('region-open')) return;
+    // 点在具体控件上时不切换展开态（让控件正常工作）
+    if (ev.target.closest('.seg button, .ctrl-foot button')) return;
+    document.getElementById('rightColumn').classList.toggle('expanded');
+  });
+
+  // 点击别处收起展开的控件浮层
+  document.addEventListener('pointerdown', ev => {
+    const col = document.getElementById('rightColumn');
+    if (!col.classList.contains('expanded')) return;
+    if (ev.target.closest('#rightColumn')) return;
+    col.classList.remove('expanded');
+  });
+
+  // 方法说明（可折叠）
+  const methodBtn = document.getElementById('methodBtn');
+  const methodBody = document.getElementById('methodBody');
+  methodBtn.addEventListener('click', () => {
+    const open = methodBody.classList.toggle('open');
+    methodBtn.setAttribute('aria-expanded', String(open));
+    methodBtn.textContent = open ? '方法说明与数据来源 ▴' : '方法说明与数据来源 ▾';
+  });
+}
+
+function togglePlay() {
+  playing = !playing;
+  const btn = document.getElementById('playBtn');
+  btn.textContent = playing ? '❚❚' : '▶';
+  btn.classList.toggle('playing', playing);
+  if (playing) {
+    playTimer = setInterval(() => {
+      const i = ALL_YEARS.indexOf(state.year);
+      state.year = ALL_YEARS[(i + 1) % ALL_YEARS.length];
+      syncSliderToYear();
+      updateAll();
+    }, 320);
+  } else {
+    clearInterval(playTimer);
+    playTimer = null;
+  }
+}
+
+/** 框选交互：Shift+拖拽 或 开启框选模式后直接拖拽 */
+function bindBoxSelection() {
+  const el = document.getElementById('map');
+  const box = document.getElementById('selBox');
+  let dragging = false, sx = 0, sy = 0;
+
+  const local = ev => {
+    const r = el.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  };
+
+  el.addEventListener('pointerdown', ev => {
+    const wantSel = state.selectMode || ev.shiftKey;
+    if (!wantSel || ev.button !== 0) return;
+    ev.preventDefault();
+    dragging = true;
+    const p = local(ev);
+    sx = p.x; sy = p.y;
+    box.style.display = 'block';
+    box.style.left = sx + 'px'; box.style.top = sy + 'px';
+    box.style.width = '0px'; box.style.height = '0px';
+    map.dragPan.disable();          // 拖拽期间不要平移地图
+  });
+
+  el.addEventListener('pointermove', ev => {
+    if (!dragging) return;
+    const p = local(ev);
+    const x = Math.min(sx, p.x), y = Math.min(sy, p.y);
+    box.style.left = x + 'px'; box.style.top = y + 'px';
+    box.style.width = Math.abs(p.x - sx) + 'px';
+    box.style.height = Math.abs(p.y - sy) + 'px';
+  });
+
+  const finish = ev => {
+    if (!dragging) return;
+    dragging = false;
+    box.style.display = 'none';
+    map.dragPan.enable();
+    const p = local(ev);
+    if (Math.abs(p.x - sx) < 6 || Math.abs(p.y - sy) < 6) return;   // 太小的框忽略
+    const feats = stationsInRect(sx, sy, p.x, p.y);
+    selectRegion(feats);
+  };
+  el.addEventListener('pointerup', finish);
+  el.addEventListener('pointercancel', () => {
+    if (!dragging) return;
+    dragging = false; box.style.display = 'none'; map.dragPan.enable();
+  });
+}
+
+async function main() {
+  if (location.protocol === 'file:') {
+    showFatal('请通过本地服务器打开本页面', `
+      <p>浏览器禁止 <code>file://</code> 页面读取本地数据文件（CORS 限制），所以双击打开会一直白屏。</p>
+      <p>在 <code>D:\\GISmap\\text02</code> 目录下执行：</p>
+      <p><code>python -m http.server 8000</code></p>
+      <p>然后访问 <code>http://localhost:8000/</code></p>`);
+    return;
+  }
+
+  const missing = [];
+  if (typeof maplibregl === 'undefined') missing.push('MapLibre GL JS');
+  if (typeof deck === 'undefined') missing.push('deck.gl');
+  if (typeof d3 === 'undefined') missing.push('d3');
+  if (typeof Plotly === 'undefined') missing.push('Plotly.js');
+  if (typeof deck !== 'undefined' && typeof deck.MapboxOverlay === 'undefined') missing.push('deck.gl MapboxOverlay');
+  if (missing.length) {
+    showFatal('依赖库加载失败', `<p>以下库没有加载成功：<b>${missing.join('、')}</b></p>
+      <p>请检查网络连接，或确认 CDN（unpkg.com）可以访问。</p>`);
+    return;
+  }
+
+  try {
+    setLoading('正在加载积雪深度数据…');
+    await loadLayer('snow', DATA_URL.snow);
+    setLoading('正在加载降水量数据…');
+    await loadLayer('prcp', DATA_URL.prcp);
+    updateTitleCounts();
+
+    setLoading('正在构建底图…');
+    const style = await buildDarkStyle();
+
+    map = new maplibregl.Map({
+      container: 'map',
+      style,
+      center: [20, 22],
+      zoom: 1.25,
+      minZoom: 0.6,
+      maxZoom: 9,
+      maxPitch: 85,
+      attributionControl: false,
+      dragRotate: true,          // 允许旋转
+      pitchWithRotate: true,     // 旋转拖拽时同时改变俯仰角
+      touchPitch: true,          // 触屏 / 触控板双指拖拽可倾斜
+      touchZoomRotate: true,
+      scrollZoom: true,
+      boxZoom: false             // 关掉框选放大，Shift+拖拽留给"区域选择"
+    });
+
+    // 显式开启手势（兼顾 Mac 触控板双指缩放 / 拖拽）
+    map.touchZoomRotate.enable();
+    map.scrollZoom.enable({ around: 'center' });
+    map.touchPitch.enable();
+    map.keyboard.enable();
+    map.dragRotate.enable();
+
+    // 动态比例尺（公制）。挂到自定义容器里，以便和复位按钮并排、随深色主题反色
+    try {
+      map.addControl(new maplibregl.ScaleControl({
+        maxWidth: 96, unit: 'metric', showMetric: true
+      }), 'bottom-left');
+      // MapLibre 会把控件挂到 map 容器左下角；把它挪进 #auxPanel 保持布局统一
+      const sc = document.querySelector('.maplibregl-ctrl-bottom-left');
+      const target = document.getElementById('scaleCtrl');
+      if (sc && target) {
+        const ctrl = sc.querySelector('.maplibregl-ctrl-scale');
+        if (ctrl) target.appendChild(ctrl);
+      }
+    } catch (e) {
+      console.warn('比例尺控件添加失败', e);
+    }
+
+    const ready = await waitForMapReady(map, 12000);
+    if (!ready) console.warn('底图加载超时，继续初始化数据层');
+
+    function mountOverlay() {
+      overlay = new deck.MapboxOverlay({ interleaved: false, layers: [] });
+      map.addControl(overlay);
+    }
+    try { mountOverlay(); }
+    catch (e) {
+      // 样式还没就绪时挂载会失败。这里最多再等 4 秒，避免死等一个已经错过的 style.load 事件
+      console.warn('deck.gl 首次挂载失败，重试中', e);
+      await new Promise(r => {
+        const timer = setTimeout(r, 4000);
+        map.once('style.load', () => { clearTimeout(timer); r(); });
+      });
+      mountOverlay();
+    }
+
+    // 热力模式没有散点可点 → 就近取站
+    map.on('click', ev => {
+      if (state.view !== 'heat') return;
+      const hit = nearestStation(ev.lngLat, 26) || nearestStation(ev.lngLat, 90);
+      if (hit) selectStation(hit.properties.id);
+      else toast('附近没有当年有观测的站点，换个位置或放大后再点');
+    });
+
+    // 3D 模式下缩放时重算柱高，保证视觉高度稳定
+    map.on('zoomend', () => { if (state.view === 'bar3d') refreshDeck(); });
+
+    map.on('dblclick', () => resetView());
+
+    // 视口尺寸变化时重新约束面板位置（窄屏/宽屏断点切换时尤其重要）
+    window.addEventListener('resize', () => {
+      fitChartPanel();
+      if (map) map.resize();          // 让 MapLibre 重新适配画布
+    });
+
+    state.year = 2024;
+    applyBasemapMode();
+    applyProjection();
+    updateLegend();
+    syncSliderToYear();
+    updateAll();
+    bindEvents();
+    bindBoxSelection();
+
+    document.getElementById('loading').classList.add('done');
+
+    // 首次进入显示使用提示
+    let seen = false;
+    try { seen = localStorage.getItem('gse_hint_seen') === '1'; } catch (e) {}
+    if (!seen) document.getElementById('hintModal').classList.add('show');
+
+  } catch (err) {
+    console.error(err);
+    showFatal('初始化失败', `<p>${String(err && err.message ? err.message : err)}</p>
+      <p>请确认 <code>data/</code> 目录下存在 <code>snow_data.geojson</code> 与
+         <code>precip_data.geojson</code>。</p>`);
+  }
+}
+
+window.addEventListener('error', ev => {
+  const fatal = document.getElementById('fatal');
+  if (fatal && fatal.classList.contains('show')) return;
+  showFatal('页面脚本出错', `<p>${ev.message || '未知错误'}</p>
+    <p style="opacity:.7">位置：${ev.filename || '—'}:${ev.lineno || '—'}</p>`);
+});
+
+main();
+</script>
+</body>
+</html>

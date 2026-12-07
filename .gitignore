@@ -1,0 +1,41 @@
+# ---- Python ----
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+
+# ---- 原始数据（体积大，不进仓库；由 process_data.py 读取本机路径）----
+1929-2024年全球站点的逐年降雪深度数据/
+1929-2025年8月份全球站点的逐年降水量数据/
+*.shp
+*.shx
+*.dbf
+*.prj
+*.cpg
+*.sbn
+*.sbx
+
+# ---- 过程副本 / 打包件（与仓库内容重复或体积大）----
+handoff/
+deliverable/
+_cursor_backup_20261203/
+ucasmap-handoff.zip
+
+# ---- 工具脚本 ----
+_cdp_shot.ps1
+_loc_readme.md
+
+# ---- 课程课件参考（非本作品，体积大）----
+lecture2_text.md
+demo.html
+faq-session3.md
+assignment-2026.md
+checklist-10.md
+_启动网页.bat
+
+# ---- 系统 ----
+.DS_Store
+Thumbs.db
+desktop.ini
