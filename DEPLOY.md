@@ -1,4 +1,4 @@
-﻿# 部署到 GitHub Pages
+# 部署到 GitHub Pages
 
 > 目标：把本仓库发布为 `https://<username>.github.io/<repo>/`，
 > 并保证页面能通过 `d3.json('./data/...')` 正确加载 18.9 MB 数据。

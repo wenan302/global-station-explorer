@@ -55,11 +55,14 @@ import pandas as pd
 # ======================================================================================
 
 # 两份数据的默认路径（可用命令行参数覆盖）
+# 注意：原始 Shapefile 未随仓库分发（体积大且受原提供方授权约束），
+#       请从课程数据源下载后用 --snow / --prcp 指定实际路径。
 DEFAULT_SNOW = (r'D:\GISmap\text02\1929-2024年全球站点的逐年降雪深度数据'
                 r'\【立方数据学社】shp格式的数据\SNDP_1929-2024_yearly.shp')
 DEFAULT_PRCP = (r'D:\GISmap\text02\1929-2025年8月份全球站点的逐年降水量数据'
                 r'\shp格式的数据\PRCP_1929-2025_yearly.shp')
-DEFAULT_OUT = r'D:\GISmap\text02\data'
+# 输出目录：默认写到本脚本同级目录下的 data/，保证在任何机器上都能直接跑通
+DEFAULT_OUT = str(Path(__file__).resolve().parent / 'data')
 
 # 各数据集的缺失值「哨兵」：值本身就是 9 的重复，代表缺测，不是真实观测
 #   雪深 999.9 ：全表 94% 的单元格是它

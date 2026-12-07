@@ -1,16 +1,15 @@
-﻿# 全球百年气象站点时空演变 · Global Station Explorer
+# 全球百年气象站点时空演变 · Global Station Explorer
 
 > 1929–2025 全球地面观测站**积雪深度**与**降水量**时空演变交互图集  
 > 中国科学院大学《现代地图学 · 互联网地图学》（2026）课程实践作业  
 > **作者：张天润（学号 202628012010011）**
 
-[![在线访问](https://img.shields.io/badge/在线访问-GitHub%20Pages-41b6c4?style=flat-square)](https://<username>.github.io/<repo>/)
-[![技术栈](https://img.shields.io/badge/技术栈-MapLibre%20GL%20%2B%20deck.gl-4a6d8c?style=flat-square)](https://github.com/<username>/<repo>)
+[![在线访问](https://img.shields.io/badge/在线访问-GitHub%20Pages-41b6c4?style=flat-square)](https://wenan302.github.io/global-station-explorer/)
+[![技术栈](https://img.shields.io/badge/技术栈-MapLibre%20GL%20%2B%20deck.gl-4a6d8c?style=flat-square)](https://github.com/wenan302/global-station-explorer)
 [![License](https://img.shields.io/badge/License-MIT-6b8299?style=flat-square)](LICENSE)
 
-> ⚠️ **上传前请把上面两处 `<username>` / `<repo>` 替换成你的实际仓库名**
-> （如 `zhangtianrun` / `global-station-explorer`），否则徽章链接会指错地方。
-> 全文搜索 `<username>` 与 `<repo>` 即可找出所有待替换处。
+> 💡 在线地址：<https://wenan302.github.io/global-station-explorer/>
+> 开源仓库：<https://github.com/wenan302/global-station-explorer>
 
 ---
 
@@ -38,8 +37,8 @@
 
 ## 三、在线访问
 
-- **在线地址**：<https://<username>.github.io/<repo>/>
-- **开源仓库**：<https://github.com/<username>/<repo>>
+- **在线地址**：<https://wenan302.github.io/global-station-explorer/>
+- **开源仓库**：<https://github.com/wenan302/global-station-explorer>
 
 > 部署步骤见 [DEPLOY.md](DEPLOY.md)；
 > 首次上传、Pages 开启、验收清单与 Issue 提交，见 **[docs/上传指南.md](docs/上传指南.md)**。
