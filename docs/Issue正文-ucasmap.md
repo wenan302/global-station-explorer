@@ -2,7 +2,7 @@
 
 - **在线访问地址（GitHub Pages）**：https://wenan302.github.io/global-station-explorer/
 - **开源代码仓库**：https://github.com/wenan302/global-station-explorer
-- **作者信息**：张天润（202628010210011 / 新疆生态与地理研究所），个人独立完成。
+- **作者信息**：张天润（202628010210011 / 新疆生态与地理研究所）。
 
 ## 2. 作品简介与科学问题
 
